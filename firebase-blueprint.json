@@ -1,0 +1,159 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Private Google-authenticated player profile syncing racing name, Google photo, personal best lap/race times, and per-pilot wins across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player racing display name (2 to 18 characters).",
+          "minLength": 2,
+          "maxLength": 18
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional Google account avatar URL (HTTPS) or empty string.",
+          "maxLength": 512
+        },
+        "bestLapSec": {
+          "type": "number",
+          "description": "Personal best single-lap time in seconds (0 if none yet, or 15..600)."
+        },
+        "bestRaceSec": {
+          "type": "number",
+          "description": "Personal best 3-lap race time in seconds (0 if none yet, or 45..1800)."
+        },
+        "winsPilot1": {
+          "type": "integer",
+          "description": "Total wins with pilot_1 (Nenê)."
+        },
+        "winsPilot2": {
+          "type": "integer",
+          "description": "Total wins with pilot_2 (Mimi)."
+        },
+        "winsPilot3": {
+          "type": "integer",
+          "description": "Total wins with pilot_3 (Luna)."
+        },
+        "winsPilot4": {
+          "type": "integer",
+          "description": "Total wins with pilot_4 (Bento)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest sync."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "photoURL",
+        "bestLapSec",
+        "bestRaceSec",
+        "winsPilot1",
+        "winsPilot2",
+        "winsPilot3",
+        "winsPilot4",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FastestLapRecord": {
+      "title": "FastestLapRecord",
+      "description": "Official authenticated fastest-lap leaderboard entry keyed by userId, updated automatically only when the player beats their personal best.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the record holder."
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Player racing display name (2 to 18 characters).",
+          "minLength": 2,
+          "maxLength": 18
+        },
+        "nicknameKey": {
+          "type": "string",
+          "description": "Normalized lowercase nickname key.",
+          "minLength": 2,
+          "maxLength": 18,
+          "pattern": "^[a-z0-9_-]{2,18}$"
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional Google account avatar URL (HTTPS) or empty string.",
+          "maxLength": 512
+        },
+        "pilotId": {
+          "type": "string",
+          "description": "Identifier of the cat pilot used on the fastest lap.",
+          "enum": ["pilot_1", "pilot_2", "pilot_3", "pilot_4"]
+        },
+        "pilotName": {
+          "type": "string",
+          "description": "Display name of the cat pilot.",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "pilotColor": {
+          "type": "string",
+          "description": "Hex accent color of the pilot avatar.",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "bestLapSec": {
+          "type": "number",
+          "description": "Fastest single lap duration in seconds (15 to 600)."
+        },
+        "raceTimeSec": {
+          "type": "number",
+          "description": "Total 3-lap race duration in seconds (45 to 1800)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the record was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the record was last improved or synced."
+        }
+      },
+      "required": [
+        "userId",
+        "nickname",
+        "nicknameKey",
+        "photoURL",
+        "pilotId",
+        "pilotName",
+        "pilotColor",
+        "bestLapSec",
+        "raceTimeSec",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Owner-only synced player profile storing racing name, avatar URL, personal records, and wins by pilot."
+    },
+    "/fastestLaps/{recordId}": {
+      "schema": { "$ref": "#/entities/FastestLapRecord" },
+      "description": "Authenticated online fastest-lap leaderboard ordered by bestLapSec ascending."
+    }
+  }
+}

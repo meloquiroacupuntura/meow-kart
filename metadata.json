@@ -1,0 +1,6 @@
+{
+  "name": "Meow Kart",
+  "description": "3D cartoon kart racing game featuring the Meow Kart circuit with a giant orange cat tunnel, scratching-post spiral tower, drift mini-turbos, nitro, slowdown hazards, and custom 3D GLB character slots.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

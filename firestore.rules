@@ -1,0 +1,252 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // =========================================================================
+    // GLOBAL SAFETY NET (Default Deny)
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // HARDENED PRIMITIVE HELPERS
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 6
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPhotoUrl(url) {
+      return url is string
+        && url.size() <= 512
+        && (url == '' || url.matches('^https://.*$'));
+    }
+
+    function isValidWinCount(v) {
+      return v is int && v >= 0 && v <= 100000;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'userId',
+          'displayName',
+          'photoURL',
+          'bestLapSec',
+          'bestRaceSec',
+          'winsPilot1',
+          'winsPilot2',
+          'winsPilot3',
+          'winsPilot4',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'displayName',
+          'photoURL',
+          'bestLapSec',
+          'bestRaceSec',
+          'winsPilot1',
+          'winsPilot2',
+          'winsPilot3',
+          'winsPilot4',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId.size() <= 128
+        && data.userId == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 2
+        && data.displayName.size() <= 18
+        && data.displayName.matches('^[\\p{L}0-9 _\\-\\.]{2,18}$')
+        && isValidPhotoUrl(data.photoURL)
+        && data.bestLapSec is number
+        && (data.bestLapSec == 0 || (data.bestLapSec >= 15 && data.bestLapSec <= 600))
+        && data.bestRaceSec is number
+        && (data.bestRaceSec == 0 || (data.bestRaceSec >= 45 && data.bestRaceSec <= 1800))
+        && isValidWinCount(data.winsPilot1)
+        && isValidWinCount(data.winsPilot2)
+        && isValidWinCount(data.winsPilot3)
+        && isValidWinCount(data.winsPilot4);
+    }
+
+    function isValidFastestLap(data) {
+      return data.keys().hasAll([
+          'userId',
+          'nickname',
+          'nicknameKey',
+          'photoURL',
+          'pilotId',
+          'pilotName',
+          'pilotColor',
+          'bestLapSec',
+          'raceTimeSec',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'nickname',
+          'nicknameKey',
+          'photoURL',
+          'pilotId',
+          'pilotName',
+          'pilotColor',
+          'bestLapSec',
+          'raceTimeSec',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId.size() <= 128
+        && data.userId == request.auth.uid
+        && data.nickname is string
+        && data.nickname.size() >= 2
+        && data.nickname.size() <= 18
+        && data.nickname.matches('^[\\p{L}0-9 _\\-\\.]{2,18}$')
+        && data.nicknameKey is string
+        && data.nicknameKey.size() >= 2
+        && data.nicknameKey.size() <= 18
+        && data.nicknameKey.matches('^[a-z0-9_\\-]{2,18}$')
+        && isValidPhotoUrl(data.photoURL)
+        && data.pilotId is string
+        && data.pilotId.size() <= 16
+        && data.pilotId in ['pilot_1', 'pilot_2', 'pilot_3', 'pilot_4']
+        && data.pilotName is string
+        && data.pilotName.size() >= 2
+        && data.pilotName.size() <= 24
+        && data.pilotColor is string
+        && data.pilotColor.size() == 7
+        && data.pilotColor.matches('^#[0-9A-Fa-f]{6}$')
+        && data.bestLapSec is number
+        && data.bestLapSec >= 15
+        && data.bestLapSec <= 600
+        && data.raceTimeSec is number
+        && data.raceTimeSec >= 45
+        && data.raceTimeSec <= 1800
+        && data.raceTimeSec >= data.bestLapSec;
+    }
+
+    // =========================================================================
+    // SYNCED PLAYER PROFILE (Owner-Only, Verified Google Auth)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update display name / Google photo
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']) ||
+          // Action 2: Sync improved records & pilot wins after a race
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'photoURL',
+            'bestLapSec',
+            'bestRaceSec',
+            'winsPilot1',
+            'winsPilot2',
+            'winsPilot3',
+            'winsPilot4',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // ONLINE FASTEST-LAP LEADERBOARD (Verified Google Auth, Auto Personal Best)
+    // =========================================================================
+    match /fastestLaps/{recordId} {
+      allow get: if isSignedIn()
+        && isValidId(recordId)
+        && (
+          recordId == request.auth.uid ||
+          (resource != null && resource.data.bestLapSec >= 15 && resource.data.bestLapSec <= 600)
+        );
+
+      allow list: if isSignedIn()
+        && resource.data.bestLapSec >= 15
+        && resource.data.bestLapSec <= 600;
+
+      allow create: if isVerified()
+        && isValidId(recordId)
+        && recordId == request.auth.uid
+        && isValidFastestLap(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(recordId)
+        && recordId == request.auth.uid
+        && isValidFastestLap(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Automatically publish strictly faster personal record
+          (
+            incoming().bestLapSec < existing().bestLapSec
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nickname',
+              'nicknameKey',
+              'photoURL',
+              'pilotId',
+              'pilotName',
+              'pilotColor',
+              'bestLapSec',
+              'raceTimeSec',
+              'updatedAt'
+            ])
+          ) ||
+          // Action 2: Sync renamed player display name / avatar without altering time
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'nickname',
+            'nicknameKey',
+            'photoURL',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+    }
+  }
+}
