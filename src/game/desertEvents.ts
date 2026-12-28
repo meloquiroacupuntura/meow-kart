@@ -26,6 +26,8 @@ const PAW_WARN = 2.6;
 const PAW_WAVE = 1.35;
 /** Largura, a partir do centro, que a patada não alcança (a faixa segura na borda) */
 const PAW_ALCOVE = 1.3;
+/** Distância do centro em que a patada cai, e onde a marca e a poeira aparecem */
+const PAW_FALL = 3.2;
 const PAW_REACH = 6.5;
 /** Nem toda patada o bot acerta o desvio: na lista, 1 = erra e é atingido */
 const PAW_BOT_MISS = [0, 1, 0, 0, 1, 0, 0, 0];
@@ -177,7 +179,7 @@ export function createDesertEvents(
 
   const pawShadows = [-1, 1].map((side) => {
     const m = new THREE.Mesh(flat(11, 13), new THREE.MeshBasicMaterial({ map: shadowTex, ...decal }));
-    place(m, parts.pawS, side * 5.2, 0.1);
+    place(m, parts.pawS, side * PAW_FALL, 0.1);
     group.add(m);
     return m;
   });
@@ -372,10 +374,7 @@ export function createDesertEvents(
       } else if (settings.traps) {
         if (near(parts.pawS, PAW_REACH)) {
           const paw = pawState(t);
-          if (paw.wave >= 0 && lateral * paw.side > 0.6) {
-            const spread = Math.max(1, lateral * paw.side - 0.6);
-            if (spread * spread > PAW_ALCOVE * PAW_ALCOVE) effect.hit = 'pata';
-          }
+          if (paw.wave >= 0 && lateral * paw.side > PAW_FALL - PAW_ALCOVE - 0.6) effect.hit = 'pata';
         }
         for (const b of boulders) {
           if (!near(b.s, BOULDER_RADIUS + 1)) continue;
@@ -401,8 +400,8 @@ export function createDesertEvents(
       if (pawD >= 0) {
         const paw = pawState(t + pawD / v);
         if (paw.aim && !botPawBite(paw.k, pawD) && lane * paw.side > -1.5) {
-          // A pata bate só longe da borda: o bot foge para dentro, onde sobra menos espaço
-          return -paw.side * Math.min(3.4, safeHalf);
+          // A pata bate longe da borda: o bot foge para o lado oposto
+          return -paw.side * Math.min(5, safeHalf);
         }
       }
       for (const f of flames) {
@@ -445,32 +444,25 @@ export function createDesertEvents(
       const near = (s: number, range: number) => Math.abs(wrapDist(playerS, s, totalLength)) < range;
       const on = settings.traps;
 
-      // Patas da esfinge
+      // Patas da esfinge: a marca e a poeira ficam onde a patada bate
       const paw = pawState(t);
-      const sweep = 0.6 + Math.min(PAW_ALCOVE, 5.6);
       parts.paws.forEach((mesh, i) => {
         const mine = on && (i === 0 ? -1 : 1) === paw.side;
         mesh.rotation.x = mine ? -paw.lift * 0.5 : 0;
-        pawShadows[i].visible = mine && paw.lift > 0.02;
-        (pawShadows[i].material as THREE.MeshBasicMaterial).opacity = paw.lift * 0.8;
+        const mark = pawShadows[i];
+        const life = Math.max(paw.lift, paw.wave >= 0 ? 1 - paw.wave * 0.55 : 0);
+        mark.visible = mine && life > 0.02;
+        (mark.material as THREE.MeshBasicMaterial).opacity = life * 0.8;
+        if (mark.visible) place(mark, parts.pawS, paw.side * PAW_FALL, 0.1);
       });
       wave.visible = on && paw.wave >= 0;
       if (wave.visible) {
-        place(wave, parts.pawS, paw.side * (12.4 - paw.wave * 11), 0);
+        place(wave, parts.pawS, paw.side * PAW_FALL, 0);
         wave.rotation.y += paw.side > 0 ? Math.PI / 2 : -Math.PI / 2;
         const r = 3 + paw.wave * 4.5;
         wave.scale.set(r, r * 1.5 * (1 - paw.wave * 0.6), r);
         waveMat.opacity = 0.9 * (1 - paw.wave * 0.75);
       }
-      // A areia levantada mostra onde a patada bate: o vão da mureta fica a salvo
-      pawShadows.forEach((sh, i) => {
-        const mine = on && (i === 0 ? -1 : 1) === paw.side;
-        if (!mine) return;
-        sh.visible = true;
-        place(sh, parts.pawS, paw.side * (0.6 + Math.min(5.6, 4.8)), 0.1);
-        (sh.material as THREE.MeshBasicMaterial).opacity = Math.max(paw.lift * 0.8, paw.wave >= 0 ? 0.45 : 0);
-      });
-      void sweep;
 
       boulders.forEach((b, i) => {
         const bs = boulderState(b, t);
