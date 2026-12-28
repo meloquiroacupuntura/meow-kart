@@ -16,10 +16,19 @@ const STORM_EVERY = 32;
 const STORM_WARNING = 3;
 const STORM_HALF_LENGTH = 125;
 
-const PAW_CYCLE = 8;
-const PAW_WARN = 2.2;
-const PAW_WAVE = 0.7;
+/**
+ * Patada da esfinge: o golpe é curto demais para pegar quem passa em velocidade.
+ * Volta de 7 s, sendo 1,35 s de patada em cada lado. A patada bate longe da borda,
+ * deixando uma faixa segura junto à mureta, avisada pela poeira que levanta.
+ */
+const PAW_CYCLE = 7;
+const PAW_WARN = 2.6;
+const PAW_WAVE = 1.35;
+/** Largura, a partir do centro, que a patada não alcança (a faixa segura na borda) */
+const PAW_ALCOVE = 1.3;
 const PAW_REACH = 6.5;
+/** Nem toda patada o bot acerta o desvio: na lista, 1 = erra e é atingido */
+const PAW_BOT_MISS = [0, 1, 0, 0, 1, 0, 0, 0];
 
 const BOULDER_CYCLE = 9;
 const BOULDER_WARN = 2.4;
@@ -114,10 +123,15 @@ export function createDesertEvents(
 
   const pawState = (t: number) => {
     const c = mod(t, PAW_CYCLE);
-    const side = Math.floor(t / PAW_CYCLE) % 2 === 0 ? -1 : 1;
+    const k = Math.floor(t / PAW_CYCLE);
+    const side = k % 2 === 0 ? -1 : 1;
     const slam = PAW_CYCLE - PAW_WAVE;
-    return { side, lift: smooth(c, slam - PAW_WARN, slam - 0.3) * (c < slam ? 1 : 0), wave: c >= slam ? (c - slam) / PAW_WAVE : -1 };
+    const lift = smooth(c, slam - PAW_WARN, slam - 0.3) * (c < slam ? 1 : 0);
+    const wave = c >= slam ? (c - slam) / PAW_WAVE : -1;
+    return { side, k, lift, wave, ready: wave >= 0 || lift > 0.55, aim: lift > 0.04 || wave >= 0 };
   };
+  /** O bot só larga o desvio depois de reagir: quanto mais perto, mais fácil escapar. */
+  const botPawBite = (k: number, d: number) => PAW_BOT_MISS[mod(k, PAW_BOT_MISS.length)] === 1 && d < 30;
   const boulderState = (b: (typeof boulders)[number], t: number) => {
     const c = mod(t + b.phase, BOULDER_CYCLE);
     const from = BOULDER_CYCLE - BOULDER_ROLL;
@@ -358,7 +372,10 @@ export function createDesertEvents(
       } else if (settings.traps) {
         if (near(parts.pawS, PAW_REACH)) {
           const paw = pawState(t);
-          if (paw.wave >= 0 && lateral * paw.side > 0.6) effect.hit = 'pata';
+          if (paw.wave >= 0 && lateral * paw.side > 0.6) {
+            const spread = Math.max(1, lateral * paw.side - 0.6);
+            if (spread * spread > PAW_ALCOVE * PAW_ALCOVE) effect.hit = 'pata';
+          }
         }
         for (const b of boulders) {
           if (!near(b.s, BOULDER_RADIUS + 1)) continue;
@@ -383,7 +400,10 @@ export function createDesertEvents(
       const pawD = ahead(parts.pawS);
       if (pawD >= 0) {
         const paw = pawState(t + pawD / v);
-        if ((paw.wave >= 0 || paw.lift > 0.55) && lane * paw.side > -1.5) return -paw.side * Math.min(5, safeHalf);
+        if (paw.aim && !botPawBite(paw.k, pawD) && lane * paw.side > -1.5) {
+          // A pata bate só longe da borda: o bot foge para dentro, onde sobra menos espaço
+          return -paw.side * Math.min(3.4, safeHalf);
+        }
       }
       for (const f of flames) {
         const d = ahead(f.s);
@@ -427,6 +447,7 @@ export function createDesertEvents(
 
       // Patas da esfinge
       const paw = pawState(t);
+      const sweep = 0.6 + Math.min(PAW_ALCOVE, 5.6);
       parts.paws.forEach((mesh, i) => {
         const mine = on && (i === 0 ? -1 : 1) === paw.side;
         mesh.rotation.x = mine ? -paw.lift * 0.5 : 0;
@@ -441,6 +462,15 @@ export function createDesertEvents(
         wave.scale.set(r, r * 1.5 * (1 - paw.wave * 0.6), r);
         waveMat.opacity = 0.9 * (1 - paw.wave * 0.75);
       }
+      // A areia levantada mostra onde a patada bate: o vão da mureta fica a salvo
+      pawShadows.forEach((sh, i) => {
+        const mine = on && (i === 0 ? -1 : 1) === paw.side;
+        if (!mine) return;
+        sh.visible = true;
+        place(sh, parts.pawS, paw.side * (0.6 + Math.min(5.6, 4.8)), 0.1);
+        (sh.material as THREE.MeshBasicMaterial).opacity = Math.max(paw.lift * 0.8, paw.wave >= 0 ? 0.45 : 0);
+      });
+      void sweep;
 
       boulders.forEach((b, i) => {
         const bs = boulderState(b, t);
@@ -468,27 +498,37 @@ export function createDesertEvents(
       });
 
       rings.forEach((r, i) => {
-        r.scale.setScalar(1 + 0.05 * Math.sin(t * 4 + i));
+        const ringOn = on && near(ringS, 150);
+        r.visible = ringOn;
+        if (!ringOn) return;
+        const bob = Math.sin(t * 2.2 + i) * 0.22;
+        r.position.y = 5.4 + bob;
+        r.rotation.z = t * 0.9;
       });
 
-      const g = gustState(t);
-      streaks.visible = on && g.power > 0.03 && near((gust.from + gust.to) / 2, 190);
-      if (streaks.visible) {
+      // Fitas de vento
+      const streakOn = on && st !== null;
+      streaks.visible = streakOn;
+      if (streakOn) {
+        const start = gust.from;
+        const span = gust.to - gust.from;
+        const r = seededRandom(4321);
         for (let i = 0; i < streakCount; i++) {
-          const f = (i * 0.6180339) % 1;
-          frameAt(path, gust.from + f * (gust.to - gust.from), frame);
-          const lat = g.side * (mod(t * 26 + i * 7.3, 30) - 15);
-          q.setFromUnitVectors(X_AXIS, frame.right);
-          size.set(2 + (i % 5) * 0.7, 1, 1).multiplyScalar(g.power);
-          frame.point.addScaledVector(frame.right, lat);
-          frame.point.y += 0.8 + (i % 7) * 0.75;
-          streaks.setMatrixAt(i, m.compose(frame.point, q, size));
+          const a = start + ((i * 37) / streakCount) * span + r() * 6;
+          frameAt(path, a, frame);
+          const lat = (r() - 0.5) * 26;
+          const y = 0.6 + r() * 2.2;
+          m.compose(
+            size.set(6 + r() * 7, 1, 1),
+            q.setFromEuler(new THREE.Euler(0, Math.atan2(frame.tangent.x, frame.tangent.z), 0)),
+            _p.set(frame.point.x + frame.right.x * lat, frame.point.y + y, frame.point.z + frame.right.z * lat)
+          );
+          streaks.setMatrixAt(i, m);
         }
         streaks.instanceMatrix.needsUpdate = true;
       }
     },
   };
+
   return events;
 }
-
-const X_AXIS = new THREE.Vector3(1, 0, 0);
